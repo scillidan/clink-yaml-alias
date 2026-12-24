@@ -194,12 +194,42 @@ end
 
 -- Expand single-line doskey aliases before other onfilterinput handlers, since
 -- Clink expands doskey only after all Lua onfilterinput handlers have run.
-clink.onfilterinput(function(text)
+local function expand_alias(text)
     local lines = os.resolvealias(text)
     if lines and #lines == 1 and lines[1] ~= text then
         return lines[1]
     end
-end)
+end
+
+clink.onfilterinput(expand_alias)
+
+-- Run first regardless of script load order so earlier-loaded plugins' handlers
+-- (e.g. clink-wd's `wd`) see expanded aliases. Fallback: normal registration order.
+local function first_onfilterinput()
+    local send = clink._internal and clink._internal._send_event_cancelable_string_inout
+    if type(send) ~= "function" or not debug or not debug.getupvalue then
+        return
+    end
+    for i = 1, 10 do
+        local name, val = debug.getupvalue(send, i)
+        if not name then
+            break
+        elseif type(val) == "table" and val._event_callbacks then
+            local callbacks = val._event_callbacks.onfilterinput
+            if callbacks then
+                for j, c in ipairs(callbacks) do
+                    if c.func == expand_alias then
+                        table.insert(callbacks, 1, table.remove(callbacks, j))
+                        break
+                    end
+                end
+            end
+            return
+        end
+    end
+end
+
+first_onfilterinput()
 
 local dir_spec = os.getenv(DIR_VAR) or ""
 local file_spec = os.getenv(FILE_VAR) or ""
